@@ -1,9 +1,9 @@
 /* ==========================================================================
-   Air Booking — interactions de la démo statique
+   Air Booking — interactions de recherche et de réservation
    ========================================================================== */
 
 /* Villes proposées dans la recherche (données de démo) */
-const CITIES = [
+const CITIES = window.AIRPORTS || [
   { city: 'Nantes', airport: 'Nantes Atlantique', code: 'NTE', country: 'France' },
   { city: 'Paris', airport: 'Charles de Gaulle', code: 'CDG', country: 'France' },
   { city: 'Paris', airport: 'Orly', code: 'ORY', country: 'France' },
@@ -59,7 +59,7 @@ const refreshIcons = () => { if (window.lucide) window.lucide.createIcons(); };
 /* --------------------------------------------------------------------------
    Recherche de ville (combobox)
    -------------------------------------------------------------------------- */
-function initCityField(field) {
+function initCityField(field, getSuggestions, onChoose) {
   const input = field.querySelector('input');
   const menu = field.querySelector('.city-menu');
   let results = [];
@@ -68,7 +68,7 @@ function initCityField(field) {
   const open = () => { menu.classList.add('show'); input.setAttribute('aria-expanded', 'true'); };
   const close = () => { menu.classList.remove('show'); input.setAttribute('aria-expanded', 'false'); active = -1; };
 
-  // showAll : à l'ouverture, on propose toutes les villes ; on filtre dès que l'utilisateur tape
+  // À l'ouverture, on propose les villes disponibles ; la saisie affine les résultats.
   const render = (showAll = false) => {
     const query = showAll ? '' : normalize(input.value);
     // Pertinence : ville qui commence par la saisie > code aéroport > ville qui contient > aéroport / pays
@@ -81,7 +81,7 @@ function initCityField(field) {
       if (normalize(c.airport).includes(query) || normalize(c.country).includes(query)) return 3;
       return -1;
     };
-    results = CITIES.map((c) => ({ c, s: score(c) }))
+    results = getSuggestions().map((c) => ({ c, s: score(c) }))
       .filter((r) => r.s >= 0)
       .sort((a, b) => a.s - b.s)
       .map((r) => r.c)
@@ -111,6 +111,7 @@ function initCityField(field) {
     if (!city) return;
     input.value = city.city;
     close();
+    onChoose(input);
   };
 
   input.addEventListener('focus', () => { input.select(); active = -1; render(true); });
@@ -168,6 +169,7 @@ function initDateField(button) {
   });
   if (picker.selectedDates[0]) setLabel(picker.selectedDates[0]);
   button.addEventListener('click', () => picker.open());
+  return (value) => picker.setDate(value, true);
 }
 
 /* --------------------------------------------------------------------------
@@ -210,14 +212,66 @@ function initSearch(form) {
   const destination = params.get('to');
   if (destination) document.querySelectorAll('[data-dest]').forEach((el) => { el.textContent = destination; });
 
-  form.querySelectorAll('[data-city-field]').forEach(initCityField);
-  form.querySelectorAll('[data-date-field]').forEach(initDateField);
+  const [fromField, toField] = form.querySelectorAll('[data-city-field]');
+  const fromInput = fromField.querySelector('input');
+  const toInput = toField.querySelector('input');
+  const routes = window.FLIGHT_ROUTES || [];
+  const normalizeCity = (city) => normalize(city || '');
+  const getRoute = (from, to) => routes.find((route) =>
+    normalizeCity(route.departure_city) === normalizeCity(from)
+      && normalizeCity(route.arrival_city) === normalizeCity(to));
+  const setDate = initDateField(form.querySelector('[data-date-field]'));
+  let searchSubmitted = false;
+  const submitSearch = () => {
+    if (searchSubmitted) return;
+    searchSubmitted = true;
+    form.requestSubmit();
+  };
+
+  const updateRoute = (changedInput) => {
+    let route = getRoute(fromInput.value, toInput.value);
+    if (!route && changedInput === fromInput) {
+      route = routes.find((item) => normalizeCity(item.departure_city) === normalizeCity(fromInput.value));
+      if (route) toInput.value = route.arrival_city;
+    }
+    if (route && setDate) setDate(route.departure_date);
+  };
+
+  const getSuggestions = (field) => {
+    if (field === fromField) {
+      const cities = [...new Set(routes.map((route) => route.departure_city))];
+      return cities.length
+        ? CITIES.filter((city) => cities.some((name) => normalizeCity(name) === normalizeCity(city.city)))
+        : CITIES;
+    }
+    const destinations = routes
+      .filter((route) => normalizeCity(route.departure_city) === normalizeCity(fromInput.value))
+      .map((route) => route.arrival_city);
+    if (!destinations.length) return CITIES;
+    return CITIES.filter((city) => destinations.some((name) => normalizeCity(name) === normalizeCity(city.city)));
+  };
+
+  form.querySelectorAll('[data-city-field]').forEach((field) => {
+    const input = field.querySelector('input');
+    const commit = (selectedInput) => {
+      updateRoute(selectedInput);
+      submitSearch();
+    };
+    initCityField(field, () => getSuggestions(field), commit);
+    input.addEventListener('change', () => {
+      updateRoute(input);
+      submitSearch();
+    });
+  });
   initPax(form);
 
   form.querySelector('[data-swap]')?.addEventListener('click', () => {
     const from = form.querySelector('[name="from"]');
     const to = form.querySelector('[name="to"]');
+    const reverseRoute = getRoute(to.value, from.value);
     [from.value, to.value] = [to.value, from.value];
+    if (reverseRoute && setDate) setDate(reverseRoute.departure_date);
+    submitSearch();
   });
 }
 

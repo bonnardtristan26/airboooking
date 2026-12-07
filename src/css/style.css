@@ -184,6 +184,16 @@ h1, h2, h3, p { margin: 0; }
 .search__submit .lucide { width: 32px; height: 32px; stroke-width: 2.6; }
 .search__submit:hover { background: var(--blue); }
 
+.search__submit,
+.swap,
+.field--date,
+.field--pax,
+.stepper__btn,
+.city-option {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 @media (max-width: 991.98px) {
   .search__bar { height: auto; border-radius: var(--r-lg); }
   .field { height: 64px; }
@@ -227,6 +237,7 @@ h1, h2, h3, p { margin: 0; }
   background: #fff;
 }
 .airline-logo img { width: 74px; height: 74px; object-fit: contain; }
+.airline-logo__fallback { max-width: 100%; padding: 8px; color: var(--ink); font-size: 15px; font-weight: 700; text-align: center; }
 
 .trip-card__dest { width: 120px; line-height: 1; }
 .trip-card__city { font-size: 22px; }
