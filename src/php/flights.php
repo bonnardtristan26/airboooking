@@ -131,8 +131,9 @@
   }
 
   $airlineLogos = [
-      'lufthansa' => '../../public/assets/images/airlines/germany/lufthansa.png',
-      'air france' => '../../public/assets/images/airlines/france/air_france.png',
+      'LH' => '../../visual/image/airline_icons/germany/lufthansa.png',
+      'AF' => '../../visual/image/airline_icons/france/air_france.png',
+      'FR' => '../../visual/image/airline_icons/germany/Ryanair.ico',
   ];
 ?>
 </head>
@@ -215,7 +216,7 @@
     <section class="d-grid gap-3 mt-4" aria-label="Available flights">
       <?php foreach ($flights as $flight): ?>
         <?php
-          $logo = $airlineLogos[strtolower($flight['airline_name'])] ?? '';
+          $logo = $airlineLogos[strtoupper($flight['airline_code'])] ?? '';
           $durationHours = intdiv((int) $flight['duration_minutes'], 60);
           $durationRemainder = (int) $flight['duration_minutes'] % 60;
         ?>
@@ -224,7 +225,7 @@
             <?php if ($logo !== ''): ?>
               <img src="<?= $escape($logo) ?>" alt="<?= $escape($flight['airline_name']) ?>">
             <?php else: ?>
-              <span><?= $escape($flight['airline_code']) ?></span>
+              <span class="airline-logo__fallback"><?= $escape($flight['airline_name']) ?></span>
             <?php endif; ?>
           </div>
           <div class="trip-card__dest">

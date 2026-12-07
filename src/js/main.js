@@ -221,6 +221,12 @@ function initSearch(form) {
     normalizeCity(route.departure_city) === normalizeCity(from)
       && normalizeCity(route.arrival_city) === normalizeCity(to));
   const setDate = initDateField(form.querySelector('[data-date-field]'));
+  let searchSubmitted = false;
+  const submitSearch = () => {
+    if (searchSubmitted) return;
+    searchSubmitted = true;
+    form.requestSubmit();
+  };
 
   const updateRoute = (changedInput) => {
     let route = getRoute(fromInput.value, toInput.value);
@@ -247,9 +253,15 @@ function initSearch(form) {
 
   form.querySelectorAll('[data-city-field]').forEach((field) => {
     const input = field.querySelector('input');
-    const commit = (selectedInput) => updateRoute(selectedInput);
+    const commit = (selectedInput) => {
+      updateRoute(selectedInput);
+      submitSearch();
+    };
     initCityField(field, () => getSuggestions(field), commit);
-    input.addEventListener('change', () => updateRoute(input));
+    input.addEventListener('change', () => {
+      updateRoute(input);
+      submitSearch();
+    });
   });
   initPax(form);
 
@@ -259,6 +271,7 @@ function initSearch(form) {
     const reverseRoute = getRoute(to.value, from.value);
     [from.value, to.value] = [to.value, from.value];
     if (reverseRoute && setDate) setDate(reverseRoute.departure_date);
+    submitSearch();
   });
 }
 

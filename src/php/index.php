@@ -95,8 +95,9 @@
   $deals = $dealsStatement->fetchAll();
 
   $airlineLogos = [
-      'lufthansa' => '../../public/assets/images/airlines/germany/lufthansa.png',
-      'air france' => '../../public/assets/images/airlines/france/air_france.png',
+      'LH' => '../../visual/image/airline_icons/germany/lufthansa.png',
+      'AF' => '../../visual/image/airline_icons/france/air_france.png',
+      'FR' => '../../visual/image/airline_icons/germany/Ryanair.ico',
   ];
   ?>
 </head>
@@ -259,7 +260,7 @@
       </div>
       <div class="row row-cols-1 row-cols-md-3 g-4 mt-1">
         <?php foreach ($deals as $deal): ?>
-          <?php $logo = $airlineLogos[strtolower($deal['airline_name'])] ?? ''; ?>
+          <?php $logo = $airlineLogos[strtoupper($deal['airline_code'])] ?? ''; ?>
           <div class="col">
             <article class="deal-card h-100">
               <div class="d-flex align-items-center justify-content-between">
