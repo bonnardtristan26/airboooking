@@ -13,6 +13,92 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css" rel="stylesheet">
   <link rel="stylesheet" href="../css/style.css?v=<?= filemtime(__DIR__ . '/../css/style.css') ?>">
+<?php
+  $pdo = require __DIR__ . '/../../config/database.php';
+  $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+
+  $airports = $pdo->query(
+      'SELECT city, airport_name, airport_code, country
+       FROM airports
+       ORDER BY city, airport_name'
+  )->fetchAll();
+  $availableRoutes = $pdo->query(
+      "SELECT departure.city AS departure_city, arrival.city AS arrival_city,
+              MIN(DATE(f.departure_datetime)) AS departure_date
+       FROM flights f
+       JOIN airports departure ON departure.airport_id = f.departure_airport_id
+       JOIN airports arrival ON arrival.airport_id = f.arrival_airport_id
+       WHERE f.flight_status IN ('scheduled', 'delayed')
+         AND f.departure_datetime >= NOW()
+       GROUP BY departure.city, arrival.city
+       ORDER BY departure.city, arrival.city"
+  )->fetchAll();
+  $airportSuggestions = array_map(
+      static fn (array $airport): array => [
+          'city' => $airport['city'],
+          'airport' => $airport['airport_name'],
+          'code' => $airport['airport_code'],
+          'country' => $airport['country'],
+      ],
+      $airports
+  );
+
+  $defaultFlightStatement = $pdo->prepare(
+      "SELECT departure.city AS departure_city, arrival.city AS arrival_city,
+              DATE(f.departure_datetime) AS departure_date
+       FROM flights f
+       JOIN airports departure ON departure.airport_id = f.departure_airport_id
+       JOIN airports arrival ON arrival.airport_id = f.arrival_airport_id
+       WHERE departure.city = :departure_city
+         AND f.flight_status IN ('scheduled', 'delayed')
+         AND f.departure_datetime >= NOW()
+       ORDER BY f.departure_datetime
+       LIMIT 1"
+  );
+  $defaultFlightStatement->execute(['departure_city' => 'Nantes']);
+  $defaultFlight = $defaultFlightStatement->fetch();
+
+  $searchFrom = $defaultFlight['departure_city'] ?? 'Nantes';
+  $searchTo = $defaultFlight['arrival_city'] ?? '';
+  $searchDate = $defaultFlight['departure_date'] ?? date('Y-m-d', strtotime('+1 day'));
+
+  $destinationsStatement = $pdo->prepare(
+      "SELECT arrival.city, arrival.country, MIN(f.economy_price) AS lowest_price
+       FROM flights f
+       JOIN airports departure ON departure.airport_id = f.departure_airport_id
+       JOIN airports arrival ON arrival.airport_id = f.arrival_airport_id
+       WHERE departure.city = :departure_city
+         AND f.flight_status IN ('scheduled', 'delayed')
+         AND f.departure_datetime >= NOW()
+       GROUP BY arrival.airport_id, arrival.city, arrival.country
+       ORDER BY lowest_price
+       LIMIT 8"
+  );
+  $destinationsStatement->execute(['departure_city' => $searchFrom]);
+  $destinations = $destinationsStatement->fetchAll();
+
+  $dealsStatement = $pdo->prepare(
+      "SELECT f.flight_id, f.flight_number, f.departure_datetime, f.economy_price,
+              al.airline_name, al.airline_code,
+              departure.city AS departure_city, arrival.city AS arrival_city
+       FROM flights f
+       JOIN airlines al ON al.airline_id = f.airline_id
+       JOIN airports departure ON departure.airport_id = f.departure_airport_id
+       JOIN airports arrival ON arrival.airport_id = f.arrival_airport_id
+       WHERE departure.city = :departure_city
+         AND f.flight_status IN ('scheduled', 'delayed')
+         AND f.departure_datetime >= NOW()
+       ORDER BY f.economy_price, f.departure_datetime
+       LIMIT 3"
+  );
+  $dealsStatement->execute(['departure_city' => $searchFrom]);
+  $deals = $dealsStatement->fetchAll();
+
+  $airlineLogos = [
+      'lufthansa' => '../../public/assets/images/airlines/germany/lufthansa.png',
+      'air france' => '../../public/assets/images/airlines/france/air_france.png',
+  ];
+  ?>
 </head>
 <body class="d-flex flex-column min-vh-100">
   <nav class="navbar navbar-expand-md site-header" data-bs-theme="dark">
@@ -41,7 +127,7 @@
           <i data-lucide="plane-takeoff"></i>
           <span class="field__text">
             <label class="field__label" for="search-from">From</label>
-            <input class="field__input" id="search-from" name="from" value="Nantes" autocomplete="off" spellcheck="false"
+            <input class="field__input" id="search-from" name="from" value="<?= $escape($searchFrom) ?>" autocomplete="off" spellcheck="false"
                    role="combobox" aria-expanded="false" aria-controls="search-from-list" aria-autocomplete="list">
           </span>
           <ul class="dropdown-menu city-menu" id="search-from-list" role="listbox"></ul>
@@ -50,7 +136,7 @@
         <div class="field field--to" data-city-field>
           <span class="field__text">
             <label class="field__label" for="search-to">To</label>
-            <input class="field__input" id="search-to" name="to" value="Ratingen" autocomplete="off" spellcheck="false"
+            <input class="field__input" id="search-to" name="to" value="<?= $escape($searchTo) ?>" autocomplete="off" spellcheck="false"
                    role="combobox" aria-expanded="false" aria-controls="search-to-list" aria-autocomplete="list">
           </span>
           <i data-lucide="plane-landing"></i>
@@ -58,8 +144,8 @@
         </div>
         <button class="field field--date" type="button" aria-label="Departure date" data-date-field>
           <i data-lucide="calendar-days"></i>
-          <span class="field__value" data-date-label>Sat,<br>Dec19</span>
-          <input type="hidden" name="date" value="2026-12-19" data-date-input>
+          <span class="field__value" data-date-label><?= $escape(date('D', strtotime($searchDate))) ?>,<br><?= $escape(date('M j', strtotime($searchDate))) ?></span>
+          <input type="hidden" name="date" value="<?= $escape($searchDate) ?>" data-date-input>
         </button>
         <div class="dropdown field--pax-wrap">
           <button class="field field--pax w-100 h-100" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Travelers">
@@ -136,288 +222,96 @@
       <div class="section-head d-flex flex-wrap align-items-end gap-3 justify-content-between">
         <div>
           <h2 class="section-title"><span id="dest-title">Popular destinations from Nantes</span></h2>
-          <p class="section-sub">Lowest return prices found in the last 48 hours</p>
+          <p class="section-sub">Lowest available one-way fares in the database</p>
         </div>
         <a class="section-link" href="flights.php">See all flights <i data-lucide="arrow-right"></i></a>
       </div>
       <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-4 mt-1">
-        <div class="col">
-          <a class="dest-card" href="flights.php?from=Nantes&amp;to=Paris">
-            <div class="photo dest-card__photo dest-card__photo--0">
-              <div class="photo__fallback"><i data-lucide="landmark"></i></div>
-              <img src="../../public/assets/images/gallery/paris.jpg" alt="Paris" loading="lazy">
-              <span class="dest-card__tag">Direct</span>
-            </div>
-            <div class="dest-card__body">
-              <div>
-                <h3 class="dest-card__city">Paris</h3>
-                <p class="dest-card__meta">France · 1 h 05</p>
+        <?php foreach ($destinations as $index => $destination): ?>
+          <div class="col">
+            <a class="dest-card" href="flights.php?from=<?= rawurlencode($searchFrom) ?>&amp;to=<?= rawurlencode($destination['city']) ?>">
+              <div class="photo dest-card__photo dest-card__photo--<?= $index % 4 ?>">
+                <div class="photo__fallback"><i data-lucide="map-pin"></i></div>
+                <span class="dest-card__tag">Available</span>
               </div>
-              <p class="dest-card__price"><small>from</small>39€</p>
-            </div>
-          </a>
-        </div>
-        <div class="col">
-          <a class="dest-card" href="flights.php?from=Nantes&amp;to=London">
-            <div class="photo dest-card__photo dest-card__photo--1">
-              <div class="photo__fallback"><i data-lucide="ferris-wheel"></i></div>
-              <img src="../../public/assets/images/gallery/london.jpg" alt="London" loading="lazy">
-              <span class="dest-card__tag">Direct</span>
-            </div>
-            <div class="dest-card__body">
-              <div>
-                <h3 class="dest-card__city">London</h3>
-                <p class="dest-card__meta">United Kingdom · 1 h 20</p>
+              <div class="dest-card__body">
+                <div>
+                  <h3 class="dest-card__city"><?= $escape($destination['city']) ?></h3>
+                  <p class="dest-card__meta"><?= $escape($destination['country']) ?></p>
+                </div>
+                <p class="dest-card__price"><small>from</small><?= $escape(number_format((float) $destination['lowest_price'], 0, ',', ' ')) ?>€</p>
               </div>
-              <p class="dest-card__price"><small>from</small>59€</p>
-            </div>
-          </a>
-        </div>
-        <div class="col">
-          <a class="dest-card" href="flights.php?from=Nantes&amp;to=Barcelona">
-            <div class="photo dest-card__photo dest-card__photo--2">
-              <div class="photo__fallback"><i data-lucide="palmtree"></i></div>
-              <img src="../../public/assets/images/gallery/barcelona.jpg" alt="Barcelona" loading="lazy">
-              <span class="dest-card__tag">Direct</span>
-            </div>
-            <div class="dest-card__body">
-              <div>
-                <h3 class="dest-card__city">Barcelona</h3>
-                <p class="dest-card__meta">Spain · 1 h 35</p>
-              </div>
-              <p class="dest-card__price"><small>from</small>64€</p>
-            </div>
-          </a>
-        </div>
-        <div class="col">
-          <a class="dest-card" href="flights.php?from=Nantes&amp;to=Lisbon">
-            <div class="photo dest-card__photo dest-card__photo--3">
-              <div class="photo__fallback"><i data-lucide="sailboat"></i></div>
-              <img src="../../public/assets/images/gallery/lisbon.jpg" alt="Lisbon" loading="lazy">
-              <span class="dest-card__tag">Direct</span>
-            </div>
-            <div class="dest-card__body">
-              <div>
-                <h3 class="dest-card__city">Lisbon</h3>
-                <p class="dest-card__meta">Portugal · 1 h 55</p>
-              </div>
-              <p class="dest-card__price"><small>from</small>58€</p>
-            </div>
-          </a>
-        </div>
-        <div class="col">
-          <a class="dest-card" href="flights.php?from=Nantes&amp;to=Rome">
-            <div class="photo dest-card__photo dest-card__photo--0">
-              <div class="photo__fallback"><i data-lucide="church"></i></div>
-              <img src="../../public/assets/images/gallery/rome.jpg" alt="Rome" loading="lazy">
-              <span class="dest-card__tag">Direct</span>
-            </div>
-            <div class="dest-card__body">
-              <div>
-                <h3 class="dest-card__city">Rome</h3>
-                <p class="dest-card__meta">Italy · 2 h 10</p>
-              </div>
-              <p class="dest-card__price"><small>from</small>72€</p>
-            </div>
-          </a>
-        </div>
-        <div class="col">
-          <a class="dest-card" href="flights.php?from=Nantes&amp;to=Amsterdam">
-            <div class="photo dest-card__photo dest-card__photo--1">
-              <div class="photo__fallback"><i data-lucide="bike"></i></div>
-              <img src="../../public/assets/images/gallery/amsterdam.jpg" alt="Amsterdam" loading="lazy">
-              <span class="dest-card__tag">Direct</span>
-            </div>
-            <div class="dest-card__body">
-              <div>
-                <h3 class="dest-card__city">Amsterdam</h3>
-                <p class="dest-card__meta">Netherlands · 1 h 35</p>
-              </div>
-              <p class="dest-card__price"><small>from</small>69€</p>
-            </div>
-          </a>
-        </div>
-        <div class="col">
-          <a class="dest-card" href="flights.php?from=Nantes&amp;to=Athens">
-            <div class="photo dest-card__photo dest-card__photo--2">
-              <div class="photo__fallback"><i data-lucide="sun"></i></div>
-              <img src="../../public/assets/images/gallery/athens.jpg" alt="Athens" loading="lazy">
-              <span class="dest-card__tag">1 stop</span>
-            </div>
-            <div class="dest-card__body">
-              <div>
-                <h3 class="dest-card__city">Athens</h3>
-                <p class="dest-card__meta">Greece · 4 h 40</p>
-              </div>
-              <p class="dest-card__price"><small>from</small>119€</p>
-            </div>
-          </a>
-        </div>
-        <div class="col">
-          <a class="dest-card" href="flights.php?from=Nantes&amp;to=Marrakech">
-            <div class="photo dest-card__photo dest-card__photo--3">
-              <div class="photo__fallback"><i data-lucide="sunrise"></i></div>
-              <img src="../../public/assets/images/gallery/marrakech.jpg" alt="Marrakech" loading="lazy">
-              <span class="dest-card__tag">Direct</span>
-            </div>
-            <div class="dest-card__body">
-              <div>
-                <h3 class="dest-card__city">Marrakech</h3>
-                <p class="dest-card__meta">Morocco · 3 h 05</p>
-              </div>
-              <p class="dest-card__price"><small>from</small>89€</p>
-            </div>
-          </a>
-        </div>
+            </a>
+          </div>
+        <?php endforeach; ?>
+        <?php if (!$destinations): ?>
+          <div class="col-12"><p class="section-sub">No upcoming flights are currently available from <?= $escape($searchFrom) ?>.</p></div>
+        <?php endif; ?>
       </div>
     </section>
 
     <section class="home-section" aria-labelledby="deals-title">
       <div class="section-head d-flex flex-wrap align-items-end gap-3 justify-content-between">
         <div>
-          <h2 class="section-title"><span id="deals-title">Deals of the week</span></h2>
-          <p class="section-sub">Limited-time fares, updated every Monday</p>
+          <h2 class="section-title"><span id="deals-title">Best upcoming fares from <?= $escape($searchFrom) ?></span></h2>
+          <p class="section-sub">Live one-way prices from the flight database</p>
         </div>
       </div>
       <div class="row row-cols-1 row-cols-md-3 g-4 mt-1">
-        <div class="col">
-          <article class="deal-card h-100">
-            <div class="d-flex align-items-center justify-content-between">
-              <div class="deal-card__logo"><img src="../../public/assets/images/airlines/france/transavia_france.png" alt="Transavia"></div>
-              <span class="deal-card__badge">-35%</span>
-            </div>
-            <h3 class="deal-card__route">Nantes <i data-lucide="arrow-right"></i> Lisbon</h3>
-            <p class="deal-card__dates"><i data-lucide="calendar-days"></i> Jan 12 – Jan 19 · Round trip</p>
-            <div class="deal-card__foot">
-              <p class="deal-card__price"><s>89€</s> <strong>58€</strong></p>
-              <a class="btn btn-sky" href="flights.php?from=Nantes&amp;to=Lisbon">View deal</a>
-            </div>
-          </article>
-        </div>
-        <div class="col">
-          <article class="deal-card h-100">
-            <div class="d-flex align-items-center justify-content-between">
-              <div class="deal-card__logo"><img src="../../public/assets/images/airlines/germany/eurowings.png" alt="Eurowings"></div>
-              <span class="deal-card__badge">-34%</span>
-            </div>
-            <h3 class="deal-card__route">Nantes <i data-lucide="arrow-right"></i> Ratingen</h3>
-            <p class="deal-card__dates"><i data-lucide="calendar-days"></i> Feb 3 – Feb 7 · Round trip</p>
-            <div class="deal-card__foot">
-              <p class="deal-card__price"><s>120€</s> <strong>79€</strong></p>
-              <a class="btn btn-sky" href="flights.php?from=Nantes&amp;to=Ratingen">View deal</a>
-            </div>
-          </article>
-        </div>
-        <div class="col">
-          <article class="deal-card h-100">
-            <div class="d-flex align-items-center justify-content-between">
-              <div class="deal-card__logo"><img src="../../public/assets/images/airlines/greece/aegean_airlines.png" alt="Aegean Airlines"></div>
-              <span class="deal-card__badge">-32%</span>
-            </div>
-            <h3 class="deal-card__route">Nantes <i data-lucide="arrow-right"></i> Athens</h3>
-            <p class="deal-card__dates"><i data-lucide="calendar-days"></i> Mar 8 – Mar 15 · Round trip</p>
-            <div class="deal-card__foot">
-              <p class="deal-card__price"><s>189€</s> <strong>129€</strong></p>
-              <a class="btn btn-sky" href="flights.php?from=Nantes&amp;to=Athens">View deal</a>
-            </div>
-          </article>
-        </div>
+        <?php foreach ($deals as $deal): ?>
+          <?php $logo = $airlineLogos[strtolower($deal['airline_name'])] ?? ''; ?>
+          <div class="col">
+            <article class="deal-card h-100">
+              <div class="d-flex align-items-center justify-content-between">
+                <div class="deal-card__logo">
+                  <?php if ($logo !== ''): ?>
+                    <img src="<?= $escape($logo) ?>" alt="<?= $escape($deal['airline_name']) ?>">
+                  <?php else: ?>
+                    <?= $escape($deal['airline_name']) ?>
+                  <?php endif; ?>
+                </div>
+                <span class="deal-card__badge"><?= $escape($deal['airline_code']) ?></span>
+              </div>
+              <h3 class="deal-card__route"><?= $escape($deal['departure_city']) ?> <i data-lucide="arrow-right"></i> <?= $escape($deal['arrival_city']) ?></h3>
+              <p class="deal-card__dates"><i data-lucide="calendar-days"></i> <?= $escape(date('M j, Y', strtotime($deal['departure_datetime']))) ?> · <?= $escape($deal['flight_number']) ?></p>
+              <div class="deal-card__foot">
+                <p class="deal-card__price"><strong><?= $escape(number_format((float) $deal['economy_price'], 2, ',', ' ')) ?>€</strong></p>
+                <a class="btn btn-sky" href="flights.php?from=<?= rawurlencode($deal['departure_city']) ?>&amp;to=<?= rawurlencode($deal['arrival_city']) ?>&amp;date=<?= rawurlencode(date('Y-m-d', strtotime($deal['departure_datetime']))) ?>">View flight</a>
+              </div>
+            </article>
+          </div>
+        <?php endforeach; ?>
+        <?php if (!$deals): ?>
+          <div class="col-12"><p class="section-sub">No upcoming fares are currently available from <?= $escape($searchFrom) ?>.</p></div>
+        <?php endif; ?>
       </div>
     </section>
 
     <section class="home-section row g-4" aria-labelledby="chart-title">
       <div class="col-lg-8">
         <div class="price-chart h-100">
-          <h2 class="section-title" id="chart-title">When is it cheapest to fly to Ratingen?</h2>
-          <p class="section-sub">Average return price from Nantes, by month · cheapest month: <strong>Feb (65€)</strong></p>
-          <div class="bars" aria-hidden="false">
-              <div class="bar" style="--v: 0.525" tabindex="0" aria-label="Jan: 84€">
-                <span class="bar__tip">Jan · 84€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">J</span>
-              </div>
-              <div class="bar bar--min" style="--v: 0.406" tabindex="0" aria-label="Feb: 65€">
-                <span class="bar__tip">Feb · 65€</span>
-                <span class="bar__value">65€</span>
-                <span class="bar__fill"></span>
-                <span class="bar__month">F</span>
-              </div>
-              <div class="bar" style="--v: 0.450" tabindex="0" aria-label="Mar: 72€">
-                <span class="bar__tip">Mar · 72€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">M</span>
-              </div>
-              <div class="bar" style="--v: 0.600" tabindex="0" aria-label="Apr: 96€">
-                <span class="bar__tip">Apr · 96€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">A</span>
-              </div>
-              <div class="bar" style="--v: 0.650" tabindex="0" aria-label="May: 104€">
-                <span class="bar__tip">May · 104€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">M</span>
-              </div>
-              <div class="bar" style="--v: 0.800" tabindex="0" aria-label="Jun: 128€">
-                <span class="bar__tip">Jun · 128€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">J</span>
-              </div>
-              <div class="bar" style="--v: 0.975" tabindex="0" aria-label="Jul: 156€">
-                <span class="bar__tip">Jul · 156€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">J</span>
-              </div>
-              <div class="bar" style="--v: 0.931" tabindex="0" aria-label="Aug: 149€">
-                <span class="bar__tip">Aug · 149€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">A</span>
-              </div>
-              <div class="bar" style="--v: 0.613" tabindex="0" aria-label="Sep: 98€">
-                <span class="bar__tip">Sep · 98€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">S</span>
-              </div>
-              <div class="bar" style="--v: 0.550" tabindex="0" aria-label="Oct: 88€">
-                <span class="bar__tip">Oct · 88€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">O</span>
-              </div>
-              <div class="bar" style="--v: 0.494" tabindex="0" aria-label="Nov: 79€">
-                <span class="bar__tip">Nov · 79€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">N</span>
-              </div>
-              <div class="bar" style="--v: 0.738" tabindex="0" aria-label="Dec: 118€">
-                <span class="bar__tip">Dec · 118€</span>
-                
-                <span class="bar__fill"></span>
-                <span class="bar__month">D</span>
-              </div>
-          </div>
-          <table class="visually-hidden">
-            <caption>Average return price Nantes – Ratingen by month</caption>
-            <thead><tr><th scope="col">Month</th><th scope="col">Price</th></tr></thead>
-            <tbody><tr><th scope="row">Jan</th><td>84€</td></tr><tr><th scope="row">Feb</th><td>65€</td></tr><tr><th scope="row">Mar</th><td>72€</td></tr><tr><th scope="row">Apr</th><td>96€</td></tr><tr><th scope="row">May</th><td>104€</td></tr><tr><th scope="row">Jun</th><td>128€</td></tr><tr><th scope="row">Jul</th><td>156€</td></tr><tr><th scope="row">Aug</th><td>149€</td></tr><tr><th scope="row">Sep</th><td>98€</td></tr><tr><th scope="row">Oct</th><td>88€</td></tr><tr><th scope="row">Nov</th><td>79€</td></tr><tr><th scope="row">Dec</th><td>118€</td></tr></tbody>
-          </table>
+          <h2 class="section-title" id="chart-title">Lowest upcoming fare from <?= $escape($searchFrom) ?></h2>
+          <?php if ($deals): ?>
+            <?php $cheapestDeal = $deals[0]; ?>
+            <p class="section-sub">
+              <?= $escape($cheapestDeal['arrival_city']) ?> ·
+              <?= $escape(date('M j, Y', strtotime($cheapestDeal['departure_datetime']))) ?> ·
+              <?= $escape($cheapestDeal['airline_name']) ?>
+            </p>
+            <p class="deal-card__price"><strong><?= $escape(number_format((float) $cheapestDeal['economy_price'], 2, ',', ' ')) ?>€</strong></p>
+            <a class="btn btn-sky" href="flights.php?from=<?= rawurlencode($cheapestDeal['departure_city']) ?>&amp;to=<?= rawurlencode($cheapestDeal['arrival_city']) ?>&amp;date=<?= rawurlencode(date('Y-m-d', strtotime($cheapestDeal['departure_datetime']))) ?>">Search this flight</a>
+          <?php else: ?>
+            <p class="section-sub">No upcoming fares are currently available from <?= $escape($searchFrom) ?>.</p>
+          <?php endif; ?>
         </div>
       </div>
       <div class="col-lg-4">
         <aside class="tip-card h-100">
           <img class="tip-card__img" src="../../public/assets/images/mascot/ab-reflexion.svg" alt="" loading="lazy">
           <div>
-            <h2 class="tip-card__title">Flexible dates?</h2>
-            <p class="tip-card__text">Flying in February instead of July saves you up to <strong>58%</strong> on Nantes – Ratingen.</p>
-            <a class="btn btn-sky" href="flights.php?from=Nantes&amp;to=Ratingen&amp;date=2027-02-10">Search February</a>
+            <h2 class="tip-card__title">Live flight data</h2>
+            <p class="tip-card__text">Destinations, schedules and fares on this page are read from the local database.</p>
+            <a class="btn btn-sky" href="flights.php">See all flights</a>
           </div>
         </aside>
       </div>
@@ -579,7 +473,7 @@
       </div>
       <div class="site-footer__bottom d-flex flex-wrap justify-content-between gap-2 py-3">
         <span>© 2026 Air Booking</span>
-        <span>Demo prices, for illustration only.</span>
+        <span>Flight search uses data from the local database.</span>
       </div>
     </div>
   </footer>
@@ -587,6 +481,8 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>window.AIRPORTS = <?= json_encode($airportSuggestions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
+  <script>window.FLIGHT_ROUTES = <?= json_encode($availableRoutes, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
   <script src="../js/main.js?v=<?= filemtime(__DIR__ . '/../js/main.js') ?>"></script>
 </body>
 </html>
