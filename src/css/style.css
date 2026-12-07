@@ -464,6 +464,8 @@ h1, h2, h3, p { margin: 0; }
   font-weight: 700;
   font-size: clamp(10px, 2.6cqi, 15px);
 }
+.seat-map__seat.is-taken { width: 11.6%; pointer-events: none; background: none; border-radius: 0; }
+.seat-map__seat.is-taken svg { display: block; width: 100%; height: 100%; }
 .seat-select__label { font-size: 14px; }
 .seat-select { width: 240px; max-width: 100%; height: 40px; border-radius: var(--r-md); overflow: hidden; }
 .seat-select .form-select {
